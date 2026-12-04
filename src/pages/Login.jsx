@@ -1,15 +1,17 @@
 import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '../contexts/AuthContext'
 import { BookOpen } from 'lucide-react'
 
 export default function Login() {
   const { signInWithEmail, signUpWithEmail, signInWithGoogle } = useAuth()
   const navigate = useNavigate()
+  const location = useLocation()
   const [mode, setMode] = useState('signin') // 'signin' | 'signup'
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
-  const [error, setError] = useState('')
+  // A failed email link (expired or already used) arrives here with its reason.
+  const [error, setError] = useState(location.state?.linkError || '')
   const [loading, setLoading] = useState(false)
   const [signupSent, setSignupSent] = useState(false)
 
@@ -81,7 +83,7 @@ export default function Login() {
             <p className="font-medium text-ink mb-1">Check your email</p>
             <p className="text-sm text-ink-muted">
               We sent a confirmation link to <span className="font-medium text-ink">{email}</span>.
-              Click it to activate your account, then come back and sign in.
+              Click it to activate your account and you will be signed in.
             </p>
             <button
               onClick={() => { setSignupSent(false); setMode('signin') }}

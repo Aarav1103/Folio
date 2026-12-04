@@ -37,7 +37,7 @@ function ProtectedRoute({ children }) {
 // bouncing everyone straight to a login form before they know what
 // they're signing up for.
 function RootRoute() {
-  const { isAuthenticated, loading } = useAuth()
+  const { isAuthenticated, loading, linkError } = useAuth()
 
   if (loading) {
     return (
@@ -47,6 +47,9 @@ function RootRoute() {
     )
   }
 
+  // An email link that failed (expired, already used) lands here with no
+  // session: show the reason on the sign-in screen rather than the landing page.
+  if (!isAuthenticated && linkError) return <Navigate to="/login" replace state={{ linkError }} />
   if (!isAuthenticated) return <Landing />
   return (
     <NavShell>

@@ -132,7 +132,7 @@ It is used for:
 
 Supabase provides accounts and the two sync tables. The browser talks to it directly with the public anon key and the signed-in user's token. Row level security is the only access control, and there is no server code of ours in between.
 
-- **Auth:** email and password (sign-up needs email confirmation, per the Login screen), plus Google OAuth. The client persists the session and refreshes the token automatically.
+- **Auth:** email and password (sign-up needs email confirmation, per the Login screen), plus Google OAuth. The client persists the session and refreshes the token automatically. Sign-up and Google sign-in both pass the address of the site being used (`returnUrl()` in `AuthContext.jsx`, the origin plus `/`) as `emailRedirectTo` / `redirectTo`, so a confirmation link brings the person back to the same site, already signed in (the client reads the tokens from the address, `detectSessionInUrl`). Supabase honours that address only if it is listed under Authentication, URL Configuration, Redirect URLs; otherwise it uses the project's Site URL, which starts out as `http://localhost:3000` and must be changed to the deployed address (see section 9). A link that failed (expired, already used) comes back with `error_description` in the address and no session; `AuthProvider` reads it once (`linkError`), `RootRoute` sends the person to `/login`, and the sign-in form shows the reason.
 - **Tables** (`supabase-schema.sql`, run by hand in the SQL editor):
   - `collection_items`: `user_id`, `book_id`, `title`, `author`, `cover`, `source`, `source_id`, `epub_url`, `text_url`, `created_at`. Unique on `(user_id, book_id)`.
   - `reading_progress`: `user_id`, `book_id`, `location`, `percentage`, `updated_at`. Unique on `(user_id, book_id)`.
@@ -557,6 +557,8 @@ If they are missing, `supabase.js` falls back to placeholder values, so the app 
 **PWA:** name "Folio", theme color `#2D6A5E`, standalone display, any orientation, icons at 192 and 512 px, and a share target for .epub and .pdf files (section 7).
 
 **Database setup:** run `supabase-schema.sql` once in the Supabase SQL editor. Run `supabase-storage.sql` too if you want imported books to open on all your devices. Without it everything else works, imported books just stay on one device, and uploads fail quietly. It is not a migration system, and the `create policy` statements are not safe to run twice.
+
+**Auth setup (Supabase dashboard, Authentication, URL Configuration):** set **Site URL** to the deployed address (for example `https://your-app.vercel.app`) and add it to **Redirect URLs** (a `/**` suffix covers every path), plus any preview address or `http://localhost:5173/**` you also sign in from. Left at the default, confirmation emails link to `http://localhost:3000`, which opens nothing and leaves the account unconfirmed. This is project configuration and cannot be changed from the code. Google sign-in needs the same address in Redirect URLs.
 
 **Folders setup:** run `supabase-folders.sql` once in the SQL editor (safe to run again) for folders to be the same on all your devices. Without it folders work on the device they were made on. (It creates two tables, `folders` and `book_folders`, each with the same one-policy rule as the other tables.)
 
