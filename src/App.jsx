@@ -14,6 +14,8 @@ import Discover from './pages/Discover'
 import Collection from './pages/Collection'
 import Account from './pages/Account'
 import BookDetail from './pages/BookDetail'
+import SharedBook from './pages/SharedBook'
+import { pendingShare } from './lib/shares'
 // Reader pulls in epub.js, a sizeable library, so it's loaded only when needed
 const Reader = lazy(() => import('./pages/Reader'))
 
@@ -51,6 +53,9 @@ function RootRoute() {
   // session: show the reason on the sign-in screen rather than the landing page.
   if (!isAuthenticated && linkError) return <Navigate to="/login" replace state={{ linkError }} />
   if (!isAuthenticated) return <Landing />
+  // A person who opened a share link before they had an account is taken back to it
+  const waiting = pendingShare()
+  if (waiting) return <Navigate to={`/s/${waiting}`} replace />
   return (
     <NavShell>
       <Home />
@@ -63,6 +68,7 @@ function AppRoutes() {
     <Routes>
       <Route path="/login" element={<Login />} />
       <Route path="/" element={<RootRoute />} />
+      <Route path="/s/:token" element={<SharedBook />} />
 
       <Route
         path="/read/:id"

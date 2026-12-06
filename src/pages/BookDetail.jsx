@@ -8,7 +8,8 @@ import { hasOfflineFile, saveBookFile } from '../lib/db'
 import { fetchBookContent } from '../lib/gutendex'
 import { getBookById as getArchiveBookById, resolveArchiveEpubUrl } from '../lib/archive'
 import { getBookById as getGoogleBookById } from '../lib/googlebooks'
-import { ArrowLeft, Plus, Check, Download, BookOpen, Loader2 } from 'lucide-react'
+import { ArrowLeft, Plus, Check, Download, BookOpen, Loader2, Share2 } from 'lucide-react'
+import ShareDialog from '../components/ShareDialog'
 
 // Shown when Google would not hand over a free book's epub.
 const GOOGLE_REFUSED = "Google wouldn't let Folio download this book. Some of Google's free books can only be read on Google's own site."
@@ -28,6 +29,7 @@ export default function BookDetail() {
   // search slow), so it's discovered here, as soon as the page opens.
   const [noEpubFor, setNoEpubFor] = useState(null) // book id
   const [actionError, setActionError] = useState('')
+  const [sharing, setSharing] = useState(false)
 
   useEffect(() => {
     let cancelled = false
@@ -309,9 +311,20 @@ export default function BookDetail() {
               {downloading ? <Loader2 size={16} className="animate-spin" /> : <Download size={16} />}
               {offlineReady ? 'Available offline' : downloading ? 'Downloading...' : isImported ? 'Download to this device' : 'Download for offline'}
             </button>
+
+            {inCollection && (
+              <button
+                onClick={() => setSharing(true)}
+                className="flex items-center gap-2 border border-ink/15 text-sm font-medium px-5 py-2.5 rounded-lg hover:bg-ink/5 transition-colors"
+              >
+                <Share2 size={16} /> Share
+              </button>
+            )}
           </div>
 
           {isImported && <p className="text-xs text-ink-muted mt-3">{importedStatus}</p>}
+
+          {sharing && <ShareDialog book={book} onClose={() => setSharing(false)} />}
 
           {(noEpub || actionError) && (
             <p className="text-sm text-red-600 mt-4">

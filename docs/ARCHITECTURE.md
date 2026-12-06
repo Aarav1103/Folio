@@ -138,6 +138,8 @@ Supabase provides accounts and the two sync tables. The browser talks to it dire
   - `reading_progress`: `user_id`, `book_id`, `location`, `percentage`, `updated_at`. Unique on `(user_id, book_id)`.
   - `folders` and `book_folders` (`supabase-folders.sql`, run by hand, see section 8): the library's folders and which folder each book is in.
   - Each table has one policy: `for all using (auth.uid() = user_id) with check (auth.uid() = user_id)`, plus an index on `user_id`. Rows are deleted with the user (`on delete cascade`).
+  - `book_shares` and `book_share_claims` (`supabase-sharing.sql`, run by hand, see section 7, "Share a book by link"): share links, and who took a copy through each. These two do not follow the one-policy rule: the signed-in user may only read their own links, and everything else goes through functions.
+- **Edge Function** `book-share-file` (`supabase/functions/book-share-file`, deployed by hand or with the Supabase tools; it has `verify_jwt` off because it checks the signed-in user itself): hands out a two-minute download address for a shared book file. It is the only code of ours that runs on Supabase, and the only place the service role key is used.
 - **Storage** (`supabase-storage.sql`, run by hand): a private bucket `books` that accepts only `application/epub+zip`, up to 50 MB per file. Files are at `<user id>/<book id>.epub`. Four policies (read, add, replace, delete) allow a signed-in user to touch only the folder named with their own user id. On the free plan, storage is 1 GB in total and 50 MB per file (check Supabase's pricing page for current figures). Nothing in the app needs a database column for this: which books have a stored copy is found by listing the user's folder.
 
 ### 3.5 External catalogs
@@ -177,6 +179,7 @@ src/
     fileKinds.js          Tells an .epub from a .pdf by name or type (a shared file can arrive without an extension)
     sharedFiles.js        Takes the files another app shared to Folio out of the cache the service worker put them in
     cloudFiles.js         Upload, download, list and delete a book's file in Supabase Storage
+    shares.js             Share links: make, list, stop, preview, fetch the shared file; remembering a link across sign-in
     recency.js            Library and shelf order: most recently added or read first
     readerPrefs.js        Saves and checks the reader's theme, text size, text width and reading hand on this device
     readingProgress.js    Works out the progress percentage, weighing each chapter by its length
@@ -214,6 +217,7 @@ src/
     PdfImportDialog.jsx   Dialog for one PDF: analysis, scan question, progress, cancel
   pages/
     Landing.jsx           Public marketing page (signed-out root)
+    SharedBook.jsx        The page behind a share link (/s/<token>)
     Login.jsx             Sign in / create account / Google
     Home.jsx              "Your shelf": currently reading (the most recently read book drawn larger) + collection (most recent first)
     Discover.jsx          Search, topics, merged results from both sources
@@ -224,6 +228,8 @@ src/
 public/                   Favicon and PWA icons
 supabase-schema.sql       Tables, row level security, indexes (run by hand)
 supabase-storage.sql      Private storage bucket and per-user rules for imported books (run by hand, optional)
+supabase-sharing.sql      Share links: tables and functions (run by hand, optional)
+supabase/functions/book-share-file/   The Edge Function that signs a shared file's download address (index.ts, handler.js)
 supabase-folders.sql      Tables for library folders and their per-user rules (run by hand, optional: without it folders stay on one device)
 vercel.json               Rewrites
 vite.config.js            Vite, React plugin, PWA manifest and cache rules
@@ -250,6 +256,7 @@ eslint.config.js          Lint rules
 |---|---|---|---|
 | `/` | `RootRoute`: signed out sees `Landing`, signed in sees `Home` | `NavShell` when signed in | `Landing` / `Home` |
 | `/login` | none | none | `Login` |
+| `/s/:token` | none (anyone can see the book, adding it needs an account) | none | `SharedBook` |
 | `/discover` | `ProtectedRoute` | `NavShell` | `Discover` |
 | `/collection` | `ProtectedRoute` | `NavShell` | `Collection` |
 | `/account` | `ProtectedRoute` | `NavShell` | `Account` |
@@ -496,6 +503,16 @@ The id depends only on the file contents, so importing the same file on another 
 3. Convert page by page (section 5.8) with a progress bar and a Stop button, saving each recognised page.
 4. Build an epub, then run it through `importEpubFile` (above) with the id taken from the PDF's bytes. Delete the saved job.
 
+**Share a book by link**
+A book in the library can be shared with anyone through a link of the form `/s/<token>` (`ShareDialog`, opened from the "..." menu on a book in the library or the Share button on its page; `src/lib/shares.js`).
+1. *Making a link.* The owner picks how long it works (1, 7 or 30 days). For an imported book they must also tick "I have the right to share this book", because the link hands out a copy of the file. `create_book_share(book id, days)` does the checks in the database, not in the app: the book must be in the owner's library, an imported book's file must be in the owner's storage (a file over 50 MB never is, so it cannot be shared), at most 20 links may be live, and the length must be 1 to 30 days. The title, author and cover are copied into `book_shares` from the owner's own library row, so what a link shows cannot be chosen by the app. The token is 32 hex characters from `gen_random_uuid()`. An imported book's link allows 25 people; a catalog book's has no limit (there is no file to give out).
+2. *Opening a link.* `/s/<token>` calls `preview_book_share`, which anyone holding the token may call, signed in or not. A link that is unknown, stopped or past its date returns nothing, and the page says "This link no longer works" for all three. The owner is never named.
+3. *Signing in on the way.* A signed-out visitor sees "Sign in to add this book" and "Create a free account". Either one saves the token in `localStorage` (`folio-pending-share`, kept for an hour, since an email confirmation can open in another tab) and goes to `/login`. After signing in, `RootRoute` sends the person back to `/s/<token>`, and the page forgets the token.
+4. *Adding a catalog book.* The book is added to the library as it is (`bookFromShare`, the same fields another device gets from the account) and its page opens. No file is involved.
+5. *Adding an imported book.* The page calls the Edge Function with the token. The function checks the person is signed in (`auth.getUser`, so the public key alone does not count), then calls `claim_book_share`, which checks the link (live, imported, under its limit), records the person once, and returns where the file is. The function signs that place for 2 minutes and returns the address. The page downloads the file and passes it to the ordinary importer (`importFiles`), so the person ends up with their own copy, their own row in the library, and their own copy in their own storage folder. An imported EPUB's id is a hash of the file, so the recipient's copy has the same id as the owner's and the page can say "Already in your library" without using up a place. A book converted from a PDF has the id of the PDF's bytes on the owner's side, but the file that is shared is the EPUB made from it, so the recipient's copy gets a different id: the page does not recognise it as already owned, though adding it again does not make a duplicate. Reading progress is separate for each person.
+6. *Stopping.* "Stop sharing" calls `revoke_book_share` (only the owner's own link). Taking the book out of the library does the same for all its links (a trigger on `collection_items`). Copies already added stay with the people who added them.
+Links cannot be edited by the app: `book_shares` is read-only to signed-in users, and links are made and stopped only through the functions, so the length, the limit and the 20-link cap cannot be changed from the browser.
+
 **Resume reading**
 `Reader` first asks the account for this book's newest position (`refreshBookProgress`, waiting at most 2.5 seconds), so a position saved on another device is used even if this device has not synced yet. It uses that, else the library state, else IndexedDB, then restores the position as described in section 5.5. `BookDetail` asks the same when its page opens, so "Continue reading" and the percentage are current.
 
@@ -560,6 +577,8 @@ If they are missing, `supabase.js` falls back to placeholder values, so the app 
 
 **Auth setup (Supabase dashboard, Authentication, URL Configuration):** set **Site URL** to the deployed address (for example `https://your-app.vercel.app`) and add it to **Redirect URLs** (a `/**` suffix covers every path), plus any preview address or `http://localhost:5173/**` you also sign in from. Left at the default, confirmation emails link to `http://localhost:3000`, which opens nothing and leaves the account unconfirmed. This is project configuration and cannot be changed from the code. Google sign-in needs the same address in Redirect URLs.
 
+**Sharing setup:** run `supabase-sharing.sql` once in the SQL editor (safe to run again), then deploy `supabase/functions/book-share-file` (Edge Functions in the dashboard, or the Supabase CLI: `supabase functions deploy book-share-file --no-verify-jwt`). Without the SQL the Share dialog says sharing may not be set up; without the function, links for catalog books work and links for imported books show "Something went wrong" when someone tries to add them.
+
 **Folders setup:** run `supabase-folders.sql` once in the SQL editor (safe to run again) for folders to be the same on all your devices. Without it folders work on the device they were made on. (It creates two tables, `folders` and `book_folders`, each with the same one-policy rule as the other tables.)
 
 **Quality tooling:** ESLint is configured and currently reports 15 problems that predate recent changes. There are no automated tests and no CI.
@@ -592,6 +611,9 @@ These come from reading the code. They have not been exploited or load-tested.
 14. **Folders were tested with stand-ins.** Everything was tested in an emulated browser against a fake account, including two devices sharing it, going offline and the tables missing. Nothing was tried on real devices. The two tables were created in the live project with `supabase-folders.sql` and the security advisor reports nothing about them, but no real row was written. Folders are not scoped per user on a shared device (like everything in IndexedDB, risk 3). A book removed from the library keeps its placement row (it is ignored, and used again if the same book is added back).
 15. **Dragging was tested with synthetic input.** Mouse drags were made with the browser automation's mouse, and touch drags with touch events sent through the browser's debugging protocol (hold, move, lift), in an emulated phone. Nothing was tried on a real phone, where the hold time, the feel of the drag and whether the browser's own menu or scrolling interferes (it is blocked, but browsers differ) are the things most likely to differ. The "hold, then drag" gesture is not discoverable by itself: the "..." menu and Select are the visible ways, dragging is the shortcut.
 16. **Housekeeping.** The `/api/gutenberg` and `/api/archive` rewrites are unused. The README still describes an epub.js rendition and does not mention the Internet Archive or importing. Progress percentage accuracy was checked on one real epub only (section 6.2).
+17. **Sharing hands out copies of files the owner may not have the right to share.** The Share dialog asks the owner to tick that they have the right, and it keeps links short-lived (1 to 30 days) and limited (25 people), but Folio cannot tell whether a file is copyrighted. The account that runs the project is the host of those copies and is the one a takedown notice goes to; the hosting providers can also suspend a project over it. Stopping a link, or removing the book, stops new copies but does not take back ones already added. There is no report button and no review of what is shared.
+18. **A share link is a secret that anyone holding it can use.** The token is 122 bits of randomness, so it cannot be guessed, but it can be forwarded, and a forwarded link works for as many people as its limit allows. There is no rate limit on `preview_book_share` or on the function beyond what Supabase applies, and a link that is shared widely uses the owner's storage bandwidth (25 downloads of up to 50 MB at most per link, 20 links per owner). The database functions that run as their owner (`create_book_share`, `revoke_book_share`, `preview_book_share`) show up as warnings in Supabase's security advisor because signed-in or signed-out people can call them; that is intended, and each one checks who is asking and what it may return.
+19. **Sharing was tested with stand-ins and the database directly.** The database part (`supabase-sharing.sql`) was tested against the real project inside a transaction that was rolled back (24 checks: making, limits, expiry, stopping, who can read or write what). The function's logic was tested with a fake client. The pages were tested in an emulated browser against a fake account that follows the same rules, with an owner and several recipients. Nothing has been tried with two real accounts, and the deployed function has not been called with a real person's token.
 
 ---
 
@@ -620,6 +642,8 @@ These come from reading the code. They have not been exploited or load-tested.
 | PDF import: per-page flow, figures, scans | `src/lib/pdf/convert.js`, `render.js`, `ocr.js` |
 | Scan accuracy (picture cleanup before recognition, text cleanup after) | `src/lib/pdf/enhance.js`, `src/lib/pdf/ocrClean.js`, and where `convert.js` calls them |
 | PDF import: the dialog and resuming | `src/components/PdfImportDialog.jsx`, `src/lib/importPdf.js` |
+| Sharing a book by link: the rules (length, limits, who may do what) | `supabase-sharing.sql` (and run it again after changing it), `supabase/functions/book-share-file/handler.js` (then deploy it again) |
+| Sharing a book by link: the dialog and the page behind a link | `src/components/ShareDialog.jsx`, `src/pages/SharedBook.jsx`, `src/lib/shares.js` |
 | Server relay behavior | `api/fetch-book.js` |
 | Offline caching and the PWA manifest | `vite.config.js` |
 | Colors, fonts | `tailwind.config.js` and `src/index.css` |
