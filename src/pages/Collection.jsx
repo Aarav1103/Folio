@@ -8,6 +8,7 @@ import FolderTile from '../components/FolderTile'
 import FolderNameDialog from '../components/FolderNameDialog'
 import FolderPicker from '../components/FolderPicker'
 import ConfirmDialog from '../components/ConfirmDialog'
+import ShareDialog from '../components/ShareDialog'
 import DropTray from '../components/DropTray'
 import ImportEpubButton from '../components/ImportEpubButton'
 import { buildLayout, folderOfBook } from '../lib/folders'
@@ -27,7 +28,7 @@ export default function Collection() {
   const [query, setQuery] = useState('')
   const [selecting, setSelecting] = useState(false)
   const [selected, setSelected] = useState(() => new Set())
-  const [dialog, setDialog] = useState(null) // { type: 'new' | 'rename' | 'delete' | 'move', ... }
+  const [dialog, setDialog] = useState(null) // { type: 'new' | 'rename' | 'delete' | 'move' | 'share', ... }
 
   const layout = useMemo(() => buildLayout(collection, folders, placements, progressMap), [collection, folders, placements, progressMap])
   const folderId = params.get('folder')
@@ -64,6 +65,7 @@ export default function Collection() {
   const bookMenu = (book) => {
     const items = [{ label: 'Move to folder...', onSelect: () => setDialog({ type: 'move', bookIds: [book.id] }) }]
     if (folderOfBook(book.id, folders, placements)) items.push({ label: 'Take out of folder', onSelect: () => moveBooks([book.id], null) })
+    items.push({ label: 'Share link...', onSelect: () => setDialog({ type: 'share', book }) })
     items.push({ label: 'Select', onSelect: () => { setSelecting(true); setSelected(new Set([book.id])) } })
     return items
   }
@@ -217,6 +219,7 @@ export default function Collection() {
           }}
         />
       )}
+      {dialog && dialog.type === 'share' && <ShareDialog book={dialog.book} onClose={() => setDialog(null)} />}
       {dialog && dialog.type === 'move' && (
         <FolderPicker
           bookIds={dialog.bookIds}
